@@ -43,8 +43,6 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 private val POPULAR_SEARCH_TAGS = listOf(
     "Solo Leveling", "Naruto", "Bleach", "One Piece",
@@ -56,6 +54,20 @@ data class ProviderSearchResult(
     val providerName: String,
     val items: List<SearchResponse>
 )
+
+internal suspend fun searchProvider(api: MainAPI, query: String): List<SearchResponse> = try {
+    // Match Android's provider timeout and first-page API. Its default implementation calls legacy search.
+    val timeout = (api.searchTimeoutMs ?: 120_000L).coerceIn(5_000L, 480_000L)
+    withTimeoutOrNull(timeout) { api.search(query, 1)?.items }.orEmpty()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: NotImplementedError) {
+    emptyList()
+} catch (_: LinkageError) {
+    emptyList()
+} catch (_: Exception) {
+    emptyList()
+}
 
 // TvType display labels matching CloudStream Android
 private val TV_TYPE_LABELS = listOf(
@@ -124,8 +136,6 @@ fun SearchScreen(
         searchFocusRequester.requestFocus()
     }
 
-    val apisToSearch = if (selectedApi != null) listOf(selectedApi!!) else apis
-
     // Filtered view per provider for the selected TvType
     val filteredProviderResults = remember(providerResults, selectedType) {
         if (selectedType == null) {
@@ -145,13 +155,14 @@ fun SearchScreen(
 
     fun executeSearch(query: String) {
         val cleanQuery = query.trim()
+        DesktopSearchState.activeSearchJob?.cancel()
         if (cleanQuery.isBlank()) {
             DesktopSearchState.providerResults = emptyList()
             DesktopSearchState.isSearching = false
             return
         }
 
-        DesktopSearchState.activeSearchJob?.cancel()
+        val currentApis = selectedApi?.let { listOf(it) } ?: apis.toList()
         DesktopDataStore.saveSearchQuery(cleanQuery)
         searchHistoryState = DesktopDataStore.currentSettings.searchHistory
 
@@ -161,36 +172,15 @@ fun SearchScreen(
             DesktopSearchState.providerResults = emptyList()
             DesktopSearchState.selectedType = null
 
-            val currentApis = apisToSearch.toList()
             DesktopSearchState.totalCount = currentApis.size
             DesktopSearchState.searchedCount = 0
 
-            val mutex = Mutex()
-            val accumulated = mutableListOf<ProviderSearchResult>()
-
             val jobs = currentApis.map { api ->
-                launch(Dispatchers.IO) {
-                    val results = try {
-                        withTimeout(10_000L) {
-                            api.search(cleanQuery) ?: emptyList()
-                        }
-                    } catch (_: TimeoutCancellationException) { emptyList() }
-                    catch (_: NotImplementedError) { emptyList() }
-                    catch (_: Exception) { emptyList() }
-
-                    mutex.withLock {
-                        DesktopSearchState.searchedCount++
-                        if (results.isNotEmpty()) {
-                            accumulated.add(
-                                ProviderSearchResult(
-                                    api.name,
-                                    results.distinctBy { it.url }
-                                )
-                            )
-                            withContext(Dispatchers.Main) {
-                                DesktopSearchState.providerResults = accumulated.toList()
-                            }
-                        }
+                launch {
+                    val results = withContext(Dispatchers.IO) { searchProvider(api, cleanQuery) }
+                    DesktopSearchState.searchedCount++
+                    if (results.isNotEmpty()) {
+                        DesktopSearchState.providerResults += ProviderSearchResult(api.name, results.distinctBy { it.url })
                     }
                 }
             }
@@ -217,6 +207,7 @@ fun SearchScreen(
                 executeSearch(searchQuery)
             }
         } else if (searchQuery.isBlank()) {
+            DesktopSearchState.activeSearchJob?.cancel()
             lastExecutedQuery = ""
             DesktopSearchState.providerResults = emptyList()
             DesktopSearchState.isSearching = false
@@ -360,7 +351,11 @@ fun SearchScreen(
                         value = searchQuery,
                         onValueChange = { DesktopSearchState.searchQuery = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                        textStyle = TextStyle(
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontFamily = LocalTextStyle.current.fontFamily
+                        ),
                         cursorBrush = SolidColor(Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { executeSearch(searchQuery) }),
@@ -567,7 +562,7 @@ fun SearchScreen(
                             strokeWidth = 2.dp
                         )
                         Text(
-                            "Searching ${apisToSearch.size} provider${if (apisToSearch.size != 1) "s" else ""}...",
+                            "Searching $totalCount provider${if (totalCount != 1) "s" else ""}...",
                             color = TextTertiary,
                             fontSize = 13.sp
                         )
