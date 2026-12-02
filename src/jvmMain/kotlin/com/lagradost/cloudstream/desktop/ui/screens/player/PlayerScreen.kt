@@ -374,6 +374,10 @@ fun PlayerScreen(
                 add("--quiet")
                 add("--no-video-title-show")
                 add("--stats")
+                // The RV32 callback needs CPU-readable frames. Avoid Windows decoder surface copies.
+                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                    add("--avcodec-hw=none")
+                }
                 add("--avcodec-threads=0")       // Auto multi-threaded CPU decoding
                 add("--network-caching=2500")    // Optimized 2.5s network buffer for fast stream start
                 add("--file-caching=2500")       // 2.5s file buffer

@@ -48,6 +48,11 @@ import com.lagradost.cloudstream.desktop.ui.screens.result.ResultScreen
 import com.lagradost.cloudstream.desktop.ui.screens.search.SearchScreen
 import com.lagradost.cloudstream.desktop.ui.screens.settings.SettingsScreen
 import com.lagradost.cloudstream.desktop.ui.theme.*
+import com.sun.jna.Native
+import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.WinDef.HWND
+import com.sun.jna.platform.win32.WinUser
+import java.awt.EventQueue
 
 fun main() {
     // Setup Coil 3 image loader with OkHttp, User-Agent, and TrustAll SSL for poster URLs
@@ -57,6 +62,7 @@ fun main() {
     DesktopPluginLoader.registerNehalProviders()
     DesktopPluginLoader.loadAllLocalPlugins()
 
+    val useNativeTitleBar = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
     application {
         // Load local desktop settings
         val isDarkTheme by remember { derivedStateOf { DesktopDataStore.currentSettings.isDarkMode } }
@@ -68,9 +74,12 @@ fun main() {
             title = "CloudStream Burgundy (Beta)",
             icon = painterResource("icon.png"),
             state = windowState,
-            undecorated = true
+            undecorated = !useNativeTitleBar
         ) {
             val isFullscreen = windowState.placement == WindowPlacement.Fullscreen
+            if (useNativeTitleBar && isFullscreen) {
+                WindowsFullscreenFrame(window)
+            }
 
             // Register CloudStream library providers and cached JAR plugins on window composition
             LaunchedEffect(Unit) {
@@ -85,6 +94,11 @@ fun main() {
 
                 val toggleFullscreen = {
                     if (windowState.placement == WindowPlacement.Fullscreen) {
+                        if (windowedPlacement == WindowPlacement.Maximized) {
+                            // Compose's maximize operation does not exit native fullscreen.
+                            window.placement = WindowPlacement.Floating
+                            window.placement = WindowPlacement.Maximized
+                        }
                         windowState.placement = windowedPlacement
                         playerOwnsFullscreen = false
                     } else {
@@ -124,9 +138,9 @@ fun main() {
                 var windowHasFocus by remember { mutableStateOf(false) }
                 var playerWindowShortcutsBlocked by remember { mutableStateOf(false) }
 
-                LaunchedEffect(isFullscreen) {
+                LaunchedEffect(currentScreen, isFullscreen) {
                     withFrameNanos { }
-                    // Recover focus from removed window controls without taking it from surviving text fields.
+                    // Restore shortcuts when a screen or window control loses focus without taking it from a text field.
                     if (currentScreen !is DesktopScreen.Player && !windowHasFocus) windowFocusRequester.requestFocus()
                 }
 
@@ -153,7 +167,9 @@ fun main() {
                                 val isAlt = event.isAltPressed
 
                                 when {
-                                    (isCtrl && event.key == Key.F) || (event.key == Key.Slash) -> {
+                                    (isCtrl && event.key == Key.F) ||
+                                    (event.key == Key.Slash && currentScreen !is DesktopScreen.Search &&
+                                        !isCtrl && !isAlt && !event.isShiftPressed && !event.isMetaPressed) -> {
                                         if (currentScreen !is DesktopScreen.Search) {
                                             navigateTo(DesktopScreen.Search())
                                         }
@@ -179,8 +195,7 @@ fun main() {
                                         navigateTo(DesktopScreen.Settings)
                                         true
                                     }
-                                    (isAlt && event.key == Key.DirectionLeft) ||
-                                    (currentScreen !is DesktopScreen.Player && currentScreen !is DesktopScreen.Home && event.key == Key.Backspace) -> {
+                                    isAlt && event.key == Key.DirectionLeft -> {
                                         navigateBack()
                                         true
                                     }
@@ -188,10 +203,18 @@ fun main() {
                                 }
                             } else false
                         }
+                        .onKeyEvent { event ->
+                            if (event.key == Key.Backspace && event.type == KeyEventType.KeyDown &&
+                                currentScreen !is DesktopScreen.Player && currentScreen !is DesktopScreen.Home
+                            ) {
+                                navigateBack()
+                                true
+                            } else false
+                        }
                         .focusable()
                 ) {
                     // Custom dark title bar for windowed mode (hidden in Fullscreen)
-                    if (!isFullscreen) {
+                    if (!useNativeTitleBar && !isFullscreen) {
                         CustomTitleBar(
                             title = "CloudStream Burgundy (Beta)",
                             windowState = windowState,
@@ -260,6 +283,37 @@ fun main() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WindowsFullscreenFrame(window: java.awt.Window) {
+    DisposableEffect(window) {
+        val user32 = User32.INSTANCE
+        val handle = HWND(Native.getWindowPointer(window))
+        val frameMask = WinUser.WS_CAPTION or WinUser.WS_THICKFRAME
+        val windowedFrame = user32.GetWindowLong(handle, WinUser.GWL_STYLE) and frameMask
+        val refreshFrame = WinUser.SWP_NOMOVE or WinUser.SWP_NOSIZE or WinUser.SWP_NOZORDER or
+            WinUser.SWP_NOACTIVATE or WinUser.SWP_FRAMECHANGED
+
+        fun setFrame(frame: Int) {
+            val style = user32.GetWindowLong(handle, WinUser.GWL_STYLE)
+            user32.SetWindowLong(handle, WinUser.GWL_STYLE, (style and frameMask.inv()) or frame)
+            user32.SetWindowPos(handle, null, 0, 0, 0, 0, refreshFrame)
+            // A frame-only change updates AWT insets without invalidating the Swing layout.
+            EventQueue.invokeLater {
+                if (window.isDisplayable) {
+                    window.invalidate()
+                    window.validate()
+                }
+            }
+        }
+
+        // Compose resizes the Windows frame for fullscreen but leaves its native caption and borders.
+        setFrame(0)
+        onDispose {
+            if (window.isDisplayable) setFrame(windowedFrame)
         }
     }
 }

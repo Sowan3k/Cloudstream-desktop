@@ -11,6 +11,7 @@ Exact revisions are recorded in `build-dependencies.json` and checked out by Win
 | CloudStream core | [recloudstream/cloudstream](https://github.com/recloudstream/cloudstream/tree/2dcc25c3945c61dfa95d1710ced7c74acfe84baa) | Preserve its `LICENSE` and source notices. |
 | Built-in provider source | [nehalDIU/nehal-CloudStream](https://github.com/nehalDIU/nehal-CloudStream/tree/673f061d7a796a693cb744c218e9f4141a9867fe) | The pinned README declares the code public domain, names Nehal as maintainer, and credits CloudStream 3 and Aliucord. Its linked root `LICENSE` file is absent. This records the upstream declaration, not a new license grant for every dependency. |
 | Burgundy Wine palette reference | [Serafim Cloud's theme](https://21st.dev/@serafimcloud/themes/burgundy-wine) | Color reference used for the desktop theme adaptation. |
+| Grenze Gotisch typeface | [Omnibus-Type/Grenze-Gotisch](https://github.com/Omnibus-Type/Grenze-Gotisch/tree/7b5eac166bc3b2a519f98b5c124cb7a11670cc7b) | The static fonts are bundled under the [SIL Open Font License 1.1](src/jvmMain/resources/fonts/GrenzeGotisch-OFL.txt). |
 
 The provider repository's pinned README and the core license accompany the release source bundle. External Maven dependencies remain declared in their original Gradle build files; this document is not a complete dependency-license audit.
 
